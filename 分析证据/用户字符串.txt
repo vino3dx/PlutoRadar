@@ -1,0 +1,177 @@
+/tuio/2Dcur
+alive
+fseq
+set
+failed to connect to port 
+null packet
+/tuio/2Dobj
+/tuio/2Dblb
+#bundle
+,
+unknown tag: 
+ 
+Not a valid OSC Timetag discovered.
+Not a valid OSC Timetag.
+/雷达引擎;component/correctionwindow.xaml
+MainWindow.xaml
+255.255.255.255
+[^0-9]+
+((?:(?:25[0-5]|2[0-4]\d|((1\d{2})|([1-9]?\d)))\.){3}(?:25[0-5]|2[0-4]\d|((1\d{2})|([1-9]?\d))))
+雷达引擎
+32.ico
+Matrix.mz
+Matrix.mz 配置文件损坏！
+错误
+Config.xml
+:
+ 校正数据丢失!
+Config.xml 配置文件损坏！
+错误数据: 
+交互区域 宽 需大于0!
+错误:
+交互区域 高 需大于0!
+雷达参数未启用!
+提示
+请选择需要删除的雷达!
+ID: 
+  IP: 
+
+交互区域参数错误!
+127.0.0.1
+IP地址错误!
+端口错误!
+未选择雷达模式!
+IP地址重复: 
+
+未选择雷达!
+请先增加雷达!
+IP冲突:
+
+保存失败!
+保存失败! 
+Matrix.mz Config.xml 被占用!
+重新连接雷达: ID: 
+ IP: 
+{"jsonrpc":"2.0","method":"scan/startStreaming","id":1}
+
+端口被占用: 
+网络接收时,读取Info失败!  
+错误IP:
+错误端口:
+未设置发送数据！
+MM-dd HH:mm:ss 
+
+
+{"jsonrpc":"2.0","method":"scan/stopStreaming","id":1}
+
+.
+
+错误IP: 
+错误端口: 
+8080
+启动线程: 
+微软雅黑
+左上
+左下
+右下
+右上
+鼠标: 
+原点: 
+绘图时,读取Info失败!  
+SOFTWARE
+Microsoft
+Windows
+CurrentVersion
+Run
+/雷达引擎;component/mainwindow.xaml
+引擎开启
+引擎关闭
+雷达引擎.Properties.Resources
+2112
+{X=
+,Y=
+}
+sense: unkown token type for 0x%{0:X}
+{0:X2} 
+
+	
+
+
+sense reading local var sig error: 
+sense: fail to match method owner type
+
+sense: 
+null_type
+.cctor
+_
+sense: Internal error: dynamic method is null
+fail to get_local_type
+System.Void
+System.Boolean
+System.Char
+System.SByte
+System.Byte
+System.Int16
+System.UInt16
+System.Int32
+System.UInt32
+System.Int64
+System.UInt64
+System.Single
+System.Double
+System.String
+System.IntPtr
+System.UIntPtr
+System.Object
+sense: unkown local type in sig
+Not a valid ELF header.
+mmap failed with {0}
+mprotect failed with {0}
+Unimplemented relocation type: {0}
+Invalid ELF header
+{0} is greater than array range {1}
+Index {0} out of range {1}
+X8
+X4
+X2
+V_{0}
+IL_{0:x4}
+(
+, 
+)
+\t
+\n
+\r
+\"
+\
+\u{0:x4}
+"
+SIG [
+ 
+]
+System.Reflection.RuntimeMethodInfo
+System.Reflection.RuntimeConstructorInfo
+method
+method must be RuntimeMethodInfo or RuntimeConstructorInfo for this constructor.
+ilProvider
+unexpected OperandType 
+argument 'visitor' can not be null
+{0:X}
+vb_onload
+The assembly refused to load
+windir
+Runtime exception
+#
+unexpected runtime type
+unexpected returned type
+sense exception: fail to open maps file, with exception message: 
+unsupport operation!
+Invalid casting {0} to {1}
+what is this?
+Arguments count doesn't match
+GetAddressFromIL
+GetObjectFromIL
+vm not support for method: 
+.
+
+

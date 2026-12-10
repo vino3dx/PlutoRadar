@@ -1,0 +1,19 @@
+<Window x:Class="雷达引擎.CorrectionWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="CorrectionWindow"
+        WindowStyle="None"
+        ResizeMode="NoResize"
+        AllowsTransparency="True"
+        Background="#01000000"
+        Topmost="True"
+        ShowInTaskbar="False"
+        WindowState="Maximized">
+    <Canvas x:Name="ImageCanvas" Background="Transparent">
+        <Canvas.ContextMenu>
+            <ContextMenu>
+                <MenuItem x:Name="关闭" Header="关闭" Click="Close_Click" />
+            </ContextMenu>
+        </Canvas.ContextMenu>
+    </Canvas>
+</Window>

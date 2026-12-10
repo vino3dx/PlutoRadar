@@ -1,0 +1,364 @@
+<Window x:Class="雷达引擎.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Radar Studio v0.0.1"
+        Height="820" Width="1300"
+        MinWidth="1120" MinHeight="700"
+        ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen"
+        Background="#0C0F14"
+        FontFamily="Microsoft YaHei UI, Segoe UI"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        Loaded="Window_Loaded"
+        Closed="Window_Closed"
+        Icon="/Assets/32.ico">
+
+    <Window.Resources>
+        <ResourceDictionary Source="Themes/Dark.xaml" />
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="54" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="182" />
+        </Grid.RowDefinitions>
+
+        <!-- ==================== 顶栏 ==================== -->
+        <Border Grid.Row="0" Background="{StaticResource TopBarBrush}" BorderBrush="{StaticResource LineSoftBrush}" BorderThickness="0,0,0,1">
+            <Grid Margin="16,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="26" Height="26" CornerRadius="7" Background="{StaticResource AccentBrush}">
+                        <TextBlock Text="R" Foreground="#FFFFFF" FontSize="14" FontWeight="Bold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="Radar Studio" FontSize="14" FontWeight="Medium" Margin="10,0,0,0" VerticalAlignment="Center" />
+                    <Border Background="{StaticResource CardBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                            CornerRadius="4" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="v0.0.1" FontSize="10.5" Foreground="{StaticResource MutedBrush}" FontFamily="Consolas" />
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock Text="当前设备" Foreground="{StaticResource DimBrush}" FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock x:Name="DeviceText" Text="未配置" Foreground="{StaticResource MutedBrush}" FontSize="11.5"
+                               FontFamily="Consolas" Margin="8,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Background="{StaticResource CardBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                            CornerRadius="12" Padding="10,4">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{StaticResource DangerBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="StatusText" Text="未连接" FontSize="11" Foreground="{StaticResource MutedBrush}"
+                                       Margin="7,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="Ctrl + Alt + R 启停" FontSize="10.5" Foreground="{StaticResource DimBrush}"
+                               Margin="14,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ==================== 主体 ==================== -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="326" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 左侧控制面板 -->
+            <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineSoftBrush}" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TabControl Grid.Row="0" Style="{StaticResource PanelTabs}">
+
+                        <!-- 设备 -->
+                        <TabItem Header="设备" Style="{StaticResource PanelTab}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,14,16,14">
+                                <StackPanel>
+                                    <TextBlock Text="当前雷达" Style="{StaticResource FieldLabel}" />
+                                    <Grid Margin="0,0,0,14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox x:Name="SelectRadarBox"
+                                                  SelectionChanged="SelectRadarBox_SelectionChanged"
+                                                  PreviewMouseDown="SelectRadarBox_PreviewMouseDown" />
+                                        <Button x:Name="AddRadar" Grid.Column="1" Content="＋" ToolTip="增加雷达"
+                                                Style="{StaticResource IconButton}" Margin="6,0,0,0" Click="AddRadar_Click" />
+                                        <Button x:Name="DeleteRadar" Grid.Column="2" Content="－" ToolTip="删除雷达"
+                                                Style="{StaticResource IconButton}" Margin="6,0,0,0" Click="DeleteRadar_Click" />
+                                    </Grid>
+
+                                    <TextBlock Text="名称" Style="{StaticResource FieldLabel}" />
+                                    <TextBox x:Name="NameBox" Margin="0,0,0,14" PreviewTextInput="NameBox_PreviewTextInput" />
+
+                                    <Grid Margin="0,0,0,14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="86" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="IP 地址" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="IPBox"
+                                                     PreviewTextInput="IPBox_PreviewTextInput"
+                                                     PreviewKeyDown="IPBox_PreviewKeyDown"
+                                                     LostFocus="IPBox_LostFocus" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="端口" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="PortBox"
+                                                     PreviewTextInput="PortBox_PreviewTextInput"
+                                                     PreviewKeyDown="PortBox_PreviewKeyDown"
+                                                     LostFocus="PortBox_LostFocus" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <TextBlock Text="数据协议" Style="{StaticResource FieldLabel}" />
+                                    <ComboBox x:Name="ModeBox" Margin="0,0,0,6" />
+                                    <TextBlock Text="1 - Litra 系  ·  2 - SDKELI 系" Style="{StaticResource HintText}" Margin="2,0,0,18" />
+
+                                    <Button x:Name="RadarApply" Content="应用雷达参数" Style="{StaticResource AccentButton}" Click="RadarApply_Click" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 交互区域 -->
+                        <TabItem Header="交互区域" Style="{StaticResource PanelTab}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,18,16,14">
+                                <StackPanel>
+                                    <TextBlock Text="映射到屏幕 / 投影画面的矩形范围，单位为物理像素。" Style="{StaticResource HintText}" Margin="2,0,0,14" />
+                                    <Grid Margin="0,0,0,16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="12" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <StackPanel Grid.Row="0" Grid.Column="0">
+                                            <TextBlock Text="起点 X" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="DesktopRectX" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="0" Grid.Column="2">
+                                            <TextBlock Text="起点 Y" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="DesktopRectY" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="2" Grid.Column="0">
+                                            <TextBlock Text="宽度" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="DesktopRectW" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Row="2" Grid.Column="2">
+                                            <TextBlock Text="高度" Style="{StaticResource FieldLabel}" />
+                                            <TextBox x:Name="DesktopRectH" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Button x:Name="Apply" Content="应用交互区域" Style="{StaticResource GhostButton}" Click="Apply_Click" Margin="0,0,0,18" />
+
+                                    <Border Height="1" Background="{StaticResource LineSoftBrush}" Margin="0,0,0,16" />
+
+                                    <TextBlock Text="标定点" Style="{StaticResource FieldLabel}" />
+                                    <Grid Margin="0,0,0,6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="10" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="CorrectX" Grid.Column="0" IsReadOnly="True" />
+                                        <TextBox x:Name="CorrectY" Grid.Column="2" IsReadOnly="True" />
+                                    </Grid>
+                                    <TextBlock Text="在右侧画布内按住左键拖动即可读取坐标，右键采集标定点。" Style="{StaticResource HintText}" Margin="2,0,0,0" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 输出 -->
+                        <TabItem Header="输出" Style="{StaticResource PanelTab}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,14,16,14">
+                                <StackPanel>
+                                    <TextBlock Text="运行模式" Style="{StaticResource FieldLabel}" />
+                                    <ComboBox x:Name="RunMode" Margin="0,0,0,10" SelectionChanged="RunMode_SelectionChanged" />
+                                    <TextBlock Text="1 广播输出  ·  2 触摸转发  ·  3 仅调试显示" Style="{StaticResource HintText}" Margin="2,0,0,18" />
+
+                                    <Border Height="1" Background="{StaticResource LineSoftBrush}" Margin="0,0,0,16" />
+
+                                    <CheckBox x:Name="AutoRun" Content="开机自动启动" Click="AutoRun_Click" />
+                                    <TextBlock Text="写入当前用户的开机启动项，不需要管理员权限。" Style="{StaticResource HintText}" Margin="24,6,0,0" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+
+                        <!-- 视图 -->
+                        <TabItem Header="视图" Style="{StaticResource PanelTab}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="16,14,16,14">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,2">
+                                        <TextBlock Text="安装旋转角度" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="RotateText" Text="0°" FontSize="11" FontFamily="Consolas"
+                                                   Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <Slider x:Name="RotateBox" Style="{StaticResource DarkSlider}" Minimum="0" Maximum="359"
+                                            SmallChange="1" LargeChange="10" ValueChanged="RotateBox_ValueChanged" Margin="0,0,0,18" />
+
+                                    <Grid Margin="0,0,0,2">
+                                        <TextBlock Text="视图缩放" Style="{StaticResource FieldLabel}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="ScaleText" Text="50" FontSize="11" FontFamily="Consolas"
+                                                   Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <Slider x:Name="ScaleBar" Style="{StaticResource DarkSlider}" Minimum="1" Maximum="100"
+                                            SmallChange="1" LargeChange="10" Value="50" ValueChanged="ScaleBar_ValueChanged" Margin="0,0,0,18" />
+
+                                    <Border Height="1" Background="{StaticResource LineSoftBrush}" Margin="0,0,0,16" />
+
+                                    <CheckBox x:Name="HorizontalFlip" Content="水平翻转" Click="HorizontalFlip_Click" Margin="0,0,0,12" />
+                                    <CheckBox x:Name="VerticalFlip" Content="上下翻转" Click="VerticalFlip_Click" Margin="0,0,0,20" />
+
+                                    <Button Content="重置视图" Style="{StaticResource GhostButton}" Click="ResetView_Click" />
+                                    <TextBlock Text="重置仅恢复画布的原点与缩放，不改变雷达参数。" Style="{StaticResource HintText}" Margin="2,8,0,0" />
+                                </StackPanel>
+                            </ScrollViewer>
+                        </TabItem>
+                    </TabControl>
+
+                    <!-- 底部固定操作 -->
+                    <Border Grid.Row="1" Background="#10151C" BorderBrush="{StaticResource LineSoftBrush}" BorderThickness="0,1,0,0" Padding="16,12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="Correct" Grid.Column="0" Content="开始标定" Style="{StaticResource AccentButton}" Click="Correct_Click" />
+                            <Button x:Name="Save" Grid.Column="2" Content="保存配置" Style="{StaticResource GhostButton}" Click="Save_Click" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- 雷达画布 -->
+            <Grid Grid.Column="1" Background="{StaticResource CanvasBgBrush}" ClipToBounds="True">
+                <Canvas x:Name="ShowPoint" Background="Transparent" ClipToBounds="True"
+                        MouseLeave="ShowPoint_MouseLeave"
+                        MouseLeftButtonDown="ShowPoint_MouseLeftButtonDown"
+                        MouseLeftButtonUp="ShowPoint_MouseLeftButtonUp"
+                        MouseMove="ShowPoint_MouseMove"
+                        MouseWheel="ShowPoint_MouseWheel"
+                        MouseRightButtonDown="ShowPoint_MouseRightButtonDown" />
+
+                <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="18"
+                        Background="#C40C1017" BorderBrush="{StaticResource LineSoftBrush}" BorderThickness="1"
+                        CornerRadius="8" Padding="13,10" IsHitTestVisible="False">
+                    <StackPanel>
+                        <TextBlock Text="2D 扫描视图" FontSize="12.5" FontWeight="Medium" />
+                        <TextBlock Text="俯视 · 传感器坐标系" FontSize="10.5" Foreground="{StaticResource DimBrush}" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="18"
+                        Background="#C40C1017" BorderBrush="{StaticResource LineSoftBrush}" BorderThickness="1"
+                        CornerRadius="12" Padding="10,5" IsHitTestVisible="False">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="实时" FontSize="10.5" Foreground="{StaticResource MutedBrush}" Margin="6,0,0,0" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock Text="等待雷达数据" FontSize="12.5" Foreground="{StaticResource DimBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="连接设备后，点云将在此实时刷新" FontSize="10.5" Foreground="#3E4756"
+                               HorizontalAlignment="Center" Margin="0,7,0,0" />
+                </StackPanel>
+
+                <StackPanel HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="20,0,0,18" IsHitTestVisible="False">
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="6" Height="6" Fill="#FF5A5A" VerticalAlignment="Center" />
+                        <TextBlock Text="雷达点" FontSize="10.5" Foreground="{StaticResource MutedBrush}" Margin="7,0,0,0" />
+                        <Ellipse Width="6" Height="6" Stroke="{StaticResource MutedBrush}" StrokeThickness="1" Margin="16,0,0,0" VerticalAlignment="Center" />
+                        <TextBlock Text="原点" FontSize="10.5" Foreground="{StaticResource MutedBrush}" Margin="7,0,0,0" />
+                    </StackPanel>
+                    <TextBlock Text="滚轮缩放 · 拖动读取坐标 · 右键采集标定点" FontSize="10.5"
+                               Foreground="{StaticResource DimBrush}" Margin="0,6,0,0" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- ==================== 底部日志与状态 ==================== -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="252" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Background="{StaticResource LogBgBrush}" BorderBrush="{StaticResource LineSoftBrush}" BorderThickness="0,1,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="36" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0" Margin="14,0,10,0">
+                        <TextBlock Text="运行日志" FontSize="11.5" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                        <Button Content="清空" Style="{StaticResource LinkButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Click="ClearLog_Click" />
+                    </Grid>
+                    <TextBox x:Name="LogBox" Grid.Row="1" Style="{StaticResource LogTextBox}"
+                             IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" />
+                </Grid>
+            </Border>
+
+            <Border Grid.Column="1" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,1,0,0" Padding="16,14">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                        <TextBlock Text="数据点数" Style="{StaticResource StatLabel}" />
+                        <TextBlock x:Name="PointCountText" Text="0" Style="{StaticResource StatValue}" />
+                    </Grid>
+                    <Grid Grid.Row="1" Margin="0,0,0,10">
+                        <TextBlock Text="渲染帧率" Style="{StaticResource StatLabel}" />
+                        <TextBlock x:Name="FpsText" Text="0 FPS" Style="{StaticResource StatValue}" />
+                    </Grid>
+                    <Grid Grid.Row="2" Margin="0,0,0,10">
+                        <TextBlock Text="广播端口" Style="{StaticResource StatLabel}" />
+                        <TextBlock x:Name="PortText" Text="8088" Style="{StaticResource StatValue}" />
+                    </Grid>
+                    <Grid Grid.Row="3" Margin="0,0,0,10">
+                        <TextBlock Text="运行模式" Style="{StaticResource StatLabel}" />
+                        <TextBlock x:Name="ModeText" Text="触摸转发" Style="{StaticResource StatValue}" />
+                    </Grid>
+
+                    <StackPanel Grid.Row="5">
+                        <Border Height="1" Background="{StaticResource LineSoftBrush}" Margin="0,0,0,10" />
+                        <TextBlock Text="Radar Studio v0.0.1" FontSize="10.5" Foreground="{StaticResource DimBrush}" FontFamily="Consolas" />
+                        <TextBlock Text="激光雷达空间互动引擎" FontSize="10.5" Foreground="{StaticResource DimBrush}" Margin="0,3,0,0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

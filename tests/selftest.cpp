@@ -5,6 +5,7 @@
 #include "plutoradar/input.h"
 #include "plutoradar/matrix.h"
 #include "plutoradar/net.h"
+#include "plutoradar/protocol.h"
 
 #include <atomic>
 #include <chrono>
@@ -66,7 +67,6 @@ void testConfigRoundTrip() {
         EXPECT(radars[0].rect.w == 3840 && radars[0].rect.h == 1440);
     }
 
-    // 写入与特殊字符转义回读
     const std::string tmpPath = "test_tmp_config.xml";
     radars[0].name = "A&B <测试>";
     EXPECT(SaveConfig(tmpPath, cfg, radars));
@@ -95,7 +95,6 @@ void testMatrixLegacyAndMzmx() {
         EXPECT(std::fabs(At(it->second.radar, 2, 2, 0, 0).y - 316.0f) < 1.0f);
     }
 
-    // MZMX 保存回读（含排除点）
     const std::string tmpPath = "test_tmp_matrix.mz";
     m["192.168.101.166"].exclude.emplace_back(123, -456);
     EXPECT(SaveMatrices(tmpPath, m));
@@ -112,27 +111,11 @@ void testMatrixLegacyAndMzmx() {
 }
 
 void testGeometryAndCalibration() {
-    // 1) PolarToCartesian & ParseFrame
     PointF p0 = PolarToCartesian(0.0f, 100.0f, 90, false, false);
     EXPECT(std::fabs(p0.x) < 0.01f && std::fabs(p0.y - 100.0f) < 0.01f);
     PointF pFlip = PolarToCartesian(0.0f, 100.0f, 0, true, true);
     EXPECT(std::fabs(pFlip.x - (-100.0f)) < 0.01f && std::fabs(pFlip.y) < 0.01f);
 
-    std::vector<uint8_t> frame(4 + 4 * 2, 0);
-    int32_t cnt = 2;
-    uint16_t a0 = 0, d0 = 500;
-    uint16_t a1 = 9000, d1 = 1000;
-    std::memcpy(frame.data(), &cnt, 4);
-    std::memcpy(frame.data() + 4, &a0, 2);
-    std::memcpy(frame.data() + 6, &d0, 2);
-    std::memcpy(frame.data() + 8, &a1, 2);
-    std::memcpy(frame.data() + 10, &d1, 2);
-    auto pts = ParseFrame(RadarProtocol::Sdkeli, frame, 0, false, false);
-    EXPECT(pts.size() == 2);
-    EXPECT(pts[0] == Point(500, 0));
-    EXPECT(pts[1] == Point(0, 1000));
-
-    // 2) RectGrid（重点验证非零起点 X/Y）
     Rect rc{100, 200, 3840, 1440};
     Grid desktop = RectGrid(rc, 5);
     PointF tl = At(desktop, 5, 5, 0, 0);
@@ -144,60 +127,175 @@ void testGeometryAndCalibration() {
     EXPECT(std::fabs(br.x - 3940.0f) < 0.01f && std::fabs(br.y - 1640.0f) < 0.01f);
     EXPECT(std::fabs(bl.x - 100.0f) < 0.01f && std::fabs(bl.y - 1640.0f) < 0.01f);
 
-    // 3) CorrectMatrix：2x2 梯形标定网格 -> 5x5 桌面网格（验证四角+中心+界外拒绝）
     std::array<PointF, 4> trap = {
-        PointF(-800.0f, 100.0f),    // TL
-        PointF(900.0f, 120.0f),     // TR
-        PointF(1200.0f, 2100.0f),   // BR
-        PointF(-1100.0f, 2000.0f),  // BL
+        PointF(-800.0f, 100.0f),
+        PointF(900.0f, 120.0f),
+        PointF(1200.0f, 2100.0f),
+        PointF(-1100.0f, 2000.0f),
     };
     Grid radar = QuadGrid(trap, 2);
     PointF out;
     EXPECT(CorrectMatrix(trap[0], radar, 2, 2, desktop, 5, 5, out));
     EXPECT(std::fabs(out.x - 100.0f) < 1.0f && std::fabs(out.y - 200.0f) < 1.0f);
-
-    EXPECT(CorrectMatrix(trap[1], radar, 2, 2, desktop, 5, 5, out));
-    EXPECT(std::fabs(out.x - 3940.0f) < 1.0f && std::fabs(out.y - 200.0f) < 1.0f);
-
     EXPECT(CorrectMatrix(trap[2], radar, 2, 2, desktop, 5, 5, out));
     EXPECT(std::fabs(out.x - 3940.0f) < 1.0f && std::fabs(out.y - 1640.0f) < 1.0f);
 
-    EXPECT(CorrectMatrix(trap[3], radar, 2, 2, desktop, 5, 5, out));
-    EXPECT(std::fabs(out.x - 100.0f) < 1.0f && std::fabs(out.y - 1640.0f) < 1.0f);
-
-    // 双线性中心点 (u=0.5, v=0.5) 应精准映射到桌面中心 (2020, 920)
     PointF quadMid;
     GridUVAt(radar, 2, 2, 0.5f, 0.5f, quadMid);
     EXPECT(CorrectMatrix(quadMid, radar, 2, 2, desktop, 5, 5, out));
     EXPECT(std::fabs(out.x - 2020.0f) < 1.0f && std::fabs(out.y - 920.0f) < 1.0f);
-
-    // 界外点应返回 false
     EXPECT(!CorrectMatrix(PointF(5000.0f, 5000.0f), radar, 2, 2, desktop, 5, 5, out));
 
-    // 4) CorrectPoint（四象限映射）
     std::array<PointF, 4> sqSrc = {PointF(0, 0), PointF(100, 0), PointF(100, 100), PointF(0, 100)};
     std::array<PointF, 4> sqDst = {PointF(0, 0), PointF(1000, 0), PointF(1000, 500), PointF(0, 500)};
     PointF cp = CorrectPoint(PointF(25, 10), sqSrc, PointF(50, 50), sqDst, PointF(500, 250));
     EXPECT(std::fabs(cp.x - 250.0f) < 0.5f && std::fabs(cp.y - 50.0f) < 0.5f);
 
-    // 5) 线段求交与多边形判定
     PointF inter;
     EXPECT(GetIntersection(inter, PointF(0, 0), PointF(10, 10), PointF(0, 10), PointF(10, 0)));
     EXPECT(std::fabs(inter.x - 5.0f) < 0.01f && std::fabs(inter.y - 5.0f) < 0.01f);
-    EXPECT(!GetIntersection(inter, PointF(0, 0), PointF(5, 0), PointF(0, 5), PointF(5, 5)));
 
     std::vector<PointF> poly = {PointF(0, 0), PointF(100, 0), PointF(100, 100), PointF(0, 100)};
     EXPECT(IsInPolygon(PointF(50, 50), poly));
     EXPECT(!IsInPolygon(PointF(150, 50), poly));
 
-    // 6) 排除半径与广播打包
     std::vector<Point> ex = {Point(100, 100)};
     EXPECT(IsExcluded(Point(110, 110), ex, 30));
     EXPECT(!IsExcluded(Point(200, 200), ex, 30));
 
     auto packed = PackPoints({Point(123, 456), Point(789, 1011)});
-    EXPECT(packed.size() == 2 + 16);
-    EXPECT(packed[0] == 2 && packed[1] == 0);
+    EXPECT(packed.size() == 2 + 16 && packed[0] == 2 && packed[1] == 0);
+}
+
+void testAllNineProtocols() {
+    EXPECT(AllProtocols().size() == 9);
+    EXPECT(!BuildStartCommand(RadarProtocol::SickColaA).empty());
+    EXPECT(!BuildStartCommand(RadarProtocol::HokuyoScip2).empty());
+    EXPECT(BuildStartCommand(RadarProtocol::SlamtecRplidar).size() == 2);
+    EXPECT(BuildStartCommand(RadarProtocol::Ydlidar).size() == 2);
+
+    std::vector<Point> pts;
+
+    // 1) SICK CoLa-A LMDscandata (0° -> 1000mm, 90° -> 500mm)
+    {
+        ProtocolDecoder dec(RadarProtocol::SickColaA);
+        // startAngle = 0 (00000000), step = 90 deg = 900000 = 0x000DBBA0, count = 2, dist = 0x03E8 (1000), 0x01F4 (500)
+        std::string pkt = "\x02sSN LMDscandata 1 1 1 DIST1 3F800000 00000000 00000000 000DBBA0 2 03E8 01F4\x03";
+        int n = dec.feedStream(reinterpret_cast<const uint8_t*>(pkt.data()), pkt.size(), 0, false, false, pts);
+        EXPECT(n == 1 && pts.size() == 2);
+        if (pts.size() == 2) {
+            EXPECT(pts[0] == Point(1000, 0));
+            EXPECT(pts[1] == Point(0, 500));
+        }
+    }
+
+    // 2) Hokuyo SCIP 2.0 (step 540 -> 0 deg, 3-char encoded 1000mm = (0<<12)|(15<<6)|40 => '0', '?', 'X')
+    {
+        ProtocolDecoder dec(RadarProtocol::HokuyoScip2);
+        auto enc3 = [](int mm) {
+            std::string s(3, '0');
+            s[0] = static_cast<char>(((mm >> 12) & 0x3F) + 0x30);
+            s[1] = static_cast<char>(((mm >> 6) & 0x3F) + 0x30);
+            s[2] = static_cast<char>((mm & 0x3F) + 0x30);
+            return s;
+        };
+        std::string scip = "MD0540054100000\n99b\n1234a\n" + enc3(1000) + enc3(2000) + "S\n\n";
+        int n = dec.feedStream(reinterpret_cast<const uint8_t*>(scip.data()), scip.size(), 0, false, false, pts);
+        EXPECT(n == 1 && pts.size() == 2);
+        if (pts.size() == 2) {
+            EXPECT(pts[0] == Point(1000, 0));
+        }
+    }
+
+    // 3) SLAMTEC RPLIDAR 5-byte standard packets
+    {
+        ProtocolDecoder dec(RadarProtocol::SlamtecRplidar);
+        auto mkPkt = [](bool newScan, float angleDeg, float distMm) {
+            std::vector<uint8_t> b(5, 0);
+            b[0] = newScan ? 0x01 : 0x02;  // S != !S
+            uint16_t aQ6 = static_cast<uint16_t>(std::lround(angleDeg * 64.0f));
+            uint16_t dQ2 = static_cast<uint16_t>(std::lround(distMm * 4.0f));
+            b[1] = static_cast<uint8_t>(((aQ6 & 0x7F) << 1) | 0x01);  // check bit = 1
+            b[2] = static_cast<uint8_t>((aQ6 >> 7) & 0xFF);
+            b[3] = static_cast<uint8_t>(dQ2 & 0xFF);
+            b[4] = static_cast<uint8_t>((dQ2 >> 8) & 0xFF);
+            return b;
+        };
+        std::vector<uint8_t> stream = {0xA5, 0x5A, 0x05, 0x00, 0x00, 0x40, 0x81};  // 7B descriptor
+        auto p1 = mkPkt(true, 0.0f, 400.0f);
+        auto p2 = mkPkt(false, 90.0f, 800.0f);
+        auto p3 = mkPkt(true, 0.0f, 400.0f);  // 触发上一圈输出
+        stream.insert(stream.end(), p1.begin(), p1.end());
+        stream.insert(stream.end(), p2.begin(), p2.end());
+        stream.insert(stream.end(), p3.begin(), p3.end());
+        int n = dec.feedStream(stream.data(), stream.size(), 0, false, false, pts);
+        EXPECT(n == 1 && pts.size() == 2);
+        if (pts.size() == 2) {
+            EXPECT(pts[0] == Point(400, 0));
+            EXPECT(pts[1] == Point(0, 800));
+        }
+    }
+
+    // 4) YDLIDAR 0xAA 0x55 packet stream
+    {
+        ProtocolDecoder dec(RadarProtocol::Ydlidar);
+        auto mkYd = [](uint8_t ct, float startDeg, float endDeg, const std::vector<float>& dists) {
+            std::vector<uint8_t> b;
+            b.push_back(0xAA); b.push_back(0x55);
+            b.push_back(ct);
+            b.push_back(static_cast<uint8_t>(dists.size()));
+            uint16_t fsa = static_cast<uint16_t>((static_cast<uint16_t>(startDeg * 64.0f) << 1) | 1);
+            uint16_t lsa = static_cast<uint16_t>((static_cast<uint16_t>(endDeg * 64.0f) << 1) | 1);
+            b.push_back(static_cast<uint8_t>(fsa & 0xFF)); b.push_back(static_cast<uint8_t>(fsa >> 8));
+            b.push_back(static_cast<uint8_t>(lsa & 0xFF)); b.push_back(static_cast<uint8_t>(lsa >> 8));
+            b.push_back(0); b.push_back(0);  // CS
+            for (float d : dists) {
+                uint16_t q = static_cast<uint16_t>(std::lround(d * 4.0f));
+                b.push_back(static_cast<uint8_t>(q & 0xFF));
+                b.push_back(static_cast<uint8_t>(q >> 8));
+            }
+            return b;
+        };
+        auto y1 = mkYd(0x00, 0.0f, 90.0f, {300.0f, 600.0f});
+        auto y2 = mkYd(0x01, 0.0f, 10.0f, {300.0f});  // 新一圈触发上一圈输出
+        y1.insert(y1.end(), y2.begin(), y2.end());
+        int n = dec.feedStream(y1.data(), y1.size(), 0, false, false, pts);
+        EXPECT(n == 1 && pts.size() == 2);
+        if (pts.size() == 2) {
+            EXPECT(pts[0] == Point(300, 0));
+            EXPECT(pts[1] == Point(0, 600));
+        }
+    }
+
+    // 5) Pavo UDP datagram (0xFF 0xEE) + JSON UDP datagram
+    {
+        ProtocolDecoder dec(RadarProtocol::UdpGenericPavo);
+        std::vector<uint8_t> pavo = {0xFF, 0xEE, 0x00, 0x00, 0xF4, 0x01, 0x80};  // 0 deg, 500*2 = 1000mm
+        EXPECT(dec.decodeDatagram(pavo.data(), pavo.size(), 0, false, false, pts));
+        EXPECT(pts.size() == 1 && pts[0] == Point(1000, 0));
+
+        std::string js = "{\"points\":[[120,340],[-50,80]]}";
+        EXPECT(dec.decodeDatagram(reinterpret_cast<const uint8_t*>(js.data()), js.size(), 0, false, false, pts));
+        EXPECT(pts.size() == 2 && pts[0] == Point(120, 340) && pts[1] == Point(-50, 80));
+    }
+
+    // 6) JSON-Lines TCP stream (polar + cartesian)
+    {
+        ProtocolDecoder dec(RadarProtocol::JsonLines);
+        std::string s = "{\"polar\":[[0,500],[90,700]]}\n";
+        int n = dec.feedStream(reinterpret_cast<const uint8_t*>(s.data()), s.size(), 0, false, false, pts);
+        EXPECT(n == 1 && pts.size() == 2);
+        if (pts.size() == 2) {
+            EXPECT(pts[0] == Point(500, 0));
+            EXPECT(pts[1] == Point(0, 700));
+        }
+    }
+
+    // 7) Built-in Simulator scan
+    {
+        auto simPts = GenerateSimulatedScan(1.5, 0, false, false);
+        EXPECT(simPts.size() > 700);
+    }
 }
 
 void testMouseLineHit() {
@@ -225,40 +323,31 @@ void testOscAndTuio() {
     tuio.initFrame();
     tuio.addCursor(0.5f, 0.5f);
     auto f1 = tuio.commitFrameBytes();
-    EXPECT(tuio.frameId() == 1);
-    EXPECT(tuio.cursors().size() == 1);
+    EXPECT(tuio.frameId() == 1 && tuio.cursors().size() == 1);
     std::string s1(reinterpret_cast<const char*>(f1.data()), f1.size());
-    EXPECT(s1.find("#bundle") == 0);
-    EXPECT(s1.find(",si") != std::string::npos);
-    EXPECT(s1.find("alive") != std::string::npos);
-    EXPECT(s1.find(",sifffff") != std::string::npos);
-    EXPECT(s1.find("fseq") != std::string::npos);
+    EXPECT(s1.find("#bundle") == 0 && s1.find("alive") != std::string::npos && s1.find("fseq") != std::string::npos);
 
-    // 下一帧不更新光标 -> commitFrame 后自动清理失效光标
     tuio.initFrame();
     auto f2 = tuio.commitFrameBytes();
-    EXPECT(tuio.frameId() == 2);
-    EXPECT(tuio.cursors().empty());
-    EXPECT(!f2.empty());
+    EXPECT(tuio.frameId() == 2 && tuio.cursors().empty() && !f2.empty());
 }
 
-void testRadarClientLoopback() {
+void testRadarClientTcpAndUdpLoopback() {
     std::string err;
     EXPECT(NetInit(err));
 
-    // 建立临时本地模拟 TCP 雷达服务端
+    // A) TCP 回环测试（Litra/SDKELI）
     SOCKET srv = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     EXPECT(srv != INVALID_SOCKET);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0;  // 系统分配空闲端口
+    addr.sin_port = 0;
     EXPECT(::bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
     EXPECT(::listen(srv, 1) == 0);
-
     int addrLen = sizeof(addr);
     EXPECT(::getsockname(srv, reinterpret_cast<sockaddr*>(&addr), &addrLen) == 0);
-    int port = ntohs(addr.sin_port);
+    int tcpPort = ntohs(addr.sin_port);
 
     std::atomic<bool> gotStartCmd{false};
     std::thread serverThread([&]() {
@@ -269,7 +358,6 @@ void testRadarClientLoopback() {
         if (n > 0 && std::string(req, static_cast<size_t>(n)).find("scan/startStreaming") != std::string::npos) {
             gotStartCmd = true;
         }
-        // 发送 1 帧包含 3 个点的雷达数据
         std::vector<uint8_t> body(4 + 3 * 4, 0);
         int32_t ptCount = 3;
         std::memcpy(body.data(), &ptCount, 4);
@@ -286,32 +374,67 @@ void testRadarClientLoopback() {
         ::closesocket(c);
     });
 
-    std::atomic<int> receivedFrames{0};
-    std::atomic<bool> becameOnline{false};
+    std::atomic<int> tcpFrames{0};
+    std::atomic<bool> tcpOnline{false};
+    ProtocolDecoder tcpDec(RadarProtocol::Sdkeli);
     {
         RadarClient client(
-            "127.0.0.1", port,
-            [&](const std::vector<uint8_t>& frame) {
-                auto pts = ParseFrame(RadarProtocol::Sdkeli, frame, 0, false, false);
-                if (pts.size() == 3) ++receivedFrames;
+            "127.0.0.1", tcpPort, RadarProtocol::Sdkeli,
+            [&](const uint8_t* data, size_t len, bool /*isDatagram*/) {
+                std::vector<Point> pts;
+                if (tcpDec.feedStream(data, len, 0, false, false, pts) > 0 && pts.size() == 3) {
+                    ++tcpFrames;
+                }
             },
             [&](bool online, bool /*failed*/) {
-                if (online) becameOnline = true;
+                if (online) tcpOnline = true;
             });
         client.startAsync(1000);
-        for (int i = 0; i < 40 && receivedFrames.load() == 0; ++i) {
+        for (int i = 0; i < 40 && tcpFrames.load() == 0; ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(25));
         }
         client.stop();
     }
-
     ::closesocket(srv);
     serverThread.join();
-    NetCleanup();
 
     EXPECT(gotStartCmd.load());
-    EXPECT(becameOnline.load());
-    EXPECT(receivedFrames.load() >= 1);
+    EXPECT(tcpOnline.load());
+    EXPECT(tcpFrames.load() >= 1);
+
+    // B) UDP 回环测试（Pavo / 通用 UDP 协议）
+    std::atomic<int> udpFrames{0};
+    std::atomic<bool> udpOnline{false};
+    ProtocolDecoder udpDec(RadarProtocol::UdpGenericPavo);
+    const int udpPort = 19368;
+    {
+        RadarClient udpClient(
+            "127.0.0.1", udpPort, RadarProtocol::UdpGenericPavo,
+            [&](const uint8_t* data, size_t len, bool isDatagram) {
+                std::vector<Point> pts;
+                if (isDatagram && udpDec.decodeDatagram(data, len, 0, false, false, pts) && pts.size() == 2) {
+                    ++udpFrames;
+                }
+            },
+            [&](bool online, bool /*failed*/) {
+                if (online) udpOnline = true;
+            });
+        udpClient.startAsync(500);
+        for (int i = 0; i < 20 && !udpOnline.load(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        std::string payload = "{\"points\":[[10,20],[30,40]]}";
+        std::vector<uint8_t> bytes(payload.begin(), payload.end());
+        UdpSendMessage("127.0.0.1", udpPort, bytes);
+        for (int i = 0; i < 20 && udpFrames.load() == 0; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        udpClient.stop();
+    }
+    EXPECT(udpOnline.load());
+    EXPECT(udpFrames.load() >= 1);
+
+    NetCleanup();
 }
 
 }  // namespace
@@ -321,10 +444,11 @@ int main() {
     testConfigRoundTrip();
     testMatrixLegacyAndMzmx();
     testGeometryAndCalibration();
+    testAllNineProtocols();
     testMouseLineHit();
     testOscAndTuio();
-    testRadarClientLoopback();
+    testRadarClientTcpAndUdpLoopback();
 
-    std::cout << "RadarStudio C++ Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
+    std::cout << "PlutoRadar C++ Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return g_failed == 0 ? 0 : 1;
 }

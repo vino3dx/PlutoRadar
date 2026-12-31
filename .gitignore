@@ -1,0 +1,37 @@
+# Build directories & CMake outputs
+build/
+out/
+bin/
+obj/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+*.vcxproj*
+*.sln
+*.dir/
+
+# Compiled binaries & intermediate objects
+*.obj
+*.o
+*.res
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.tlog
+*.log
+
+# Runtime / test temporary outputs
+selftest.txt
+test_tmp_*
+
+# Debug screenshots & local IDE files
+*.bmp
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo

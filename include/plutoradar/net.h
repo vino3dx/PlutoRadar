@@ -1,6 +1,7 @@
 #pragma once
 
 #include "plutoradar/common.h"
+#include "plutoradar/protocol.h"
 
 #include <atomic>
 #include <functional>
@@ -17,13 +18,16 @@ void NetCleanup();
 extern const char* kStartCommand;
 extern const char* kStopCommand;
 
-// 雷达 TCP 客户端（后台线程非阻塞连接 + JSON-RPC 启停 + 帧读取）
+// 多协议雷达客户端（支持 TCP 非阻塞流 / UDP 监听 / 内置模拟器）
 class RadarClient {
 public:
-    using FrameHandler = std::function<void(const std::vector<uint8_t>&)>;
+    using DataHandler = std::function<void(const uint8_t* data, size_t len, bool isDatagram)>;
+    using SimTickHandler = std::function<void(double elapsedSec)>;
     using OnlineHandler = std::function<void(bool online, bool connectFailed)>;
 
-    RadarClient(std::string ip, int port, FrameHandler onFrame, OnlineHandler onOnline);
+    RadarClient(std::string ip, int port, int protocolId,
+                DataHandler onData, OnlineHandler onOnline,
+                SimTickHandler onSimTick = nullptr);
     ~RadarClient();
 
     RadarClient(const RadarClient&) = delete;
@@ -36,17 +40,21 @@ public:
     bool active() const { return m_running.load(); }
     const std::string& ip() const { return m_ip; }
     int port() const { return m_port; }
+    int protocolId() const { return m_protocolId; }
 
 private:
-    void run(int connectTimeoutMs);
+    void runTcp(int connectTimeoutMs);
+    void runUdp();
+    void runSimulator();
     bool connectWithTimeout(SOCKET sock, const sockaddr_in& addr, int timeoutMs);
-    bool readExact(void* dst, size_t len);
     void setOnline(bool v, bool connectFailed);
 
     std::string m_ip;
     int m_port = 2112;
-    FrameHandler m_onFrame;
+    int m_protocolId = RadarProtocol::Sdkeli;
+    DataHandler m_onData;
     OnlineHandler m_onOnline;
+    SimTickHandler m_onSimTick;
     SOCKET m_sock = INVALID_SOCKET;
     std::thread m_thread;
     std::atomic<bool> m_running{false};

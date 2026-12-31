@@ -111,6 +111,7 @@ RadarInfo* Engine::infoFor(const RadarSetting& radar, bool create) {
     if (it == m_infos.end() && create) {
         RadarInfo info;
         info.mode = radar.mode;
+        info.decoder.setProtocol(radar.mode);
         info.angle = radar.angle;
         info.flipX = radar.flipXBool();
         info.flipY = radar.flipYBool();
@@ -139,13 +140,15 @@ RadarInfo* Engine::infoForIndex(int index) {
     return infoFor(radars[static_cast<size_t>(index)], false);
 }
 
-void Engine::onFrame(const std::string& radarKey, int mode, int angle, bool flipX, bool flipY,
-                     const std::vector<uint8_t>& frame) {
+void Engine::onRawData(const std::string& radarKey, const uint8_t* data, size_t len, bool isDatagram) {
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_infos.find(radarKey);
     if (it == m_infos.end()) return;
 
-    // 实时读取最新雷达角度/翻转配置（支持视图页拖动滑块即时生效）
+    int mode = it->second.mode;
+    int angle = it->second.angle;
+    bool flipX = it->second.flipX;
+    bool flipY = it->second.flipY;
     for (const RadarSetting& r : radars) {
         if (RadarKey(r) == radarKey) {
             mode = r.mode;
@@ -161,8 +164,47 @@ void Engine::onFrame(const std::string& radarKey, int mode, int angle, bool flip
     info.angle = angle;
     info.flipX = flipX;
     info.flipY = flipY;
-    info.points = ParseFrame(mode, frame, angle, flipX, flipY);
+    info.decoder.setProtocol(mode);
 
+    std::vector<Point> decoded;
+    bool gotFrame = false;
+    if (isDatagram) {
+        gotFrame = info.decoder.decodeDatagram(data, len, angle, flipX, flipY, decoded);
+    } else {
+        gotFrame = info.decoder.feedStream(data, len, angle, flipX, flipY, decoded) > 0;
+    }
+    if (!gotFrame) return;
+
+    info.points = std::move(decoded);
+    if (info.radarMatrix.empty() && !info.points.empty()) {
+        info.radarRows = 2;
+        info.radarCols = 2;
+        info.radarMatrix = RadarGridFromPoints(info.points, 2);
+    }
+}
+
+void Engine::onSimTick(const std::string& radarKey, double elapsedSec) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    auto it = m_infos.find(radarKey);
+    if (it == m_infos.end()) return;
+
+    int angle = it->second.angle;
+    bool flipX = it->second.flipX;
+    bool flipY = it->second.flipY;
+    for (const RadarSetting& r : radars) {
+        if (RadarKey(r) == radarKey) {
+            angle = r.angle;
+            flipX = r.flipXBool();
+            flipY = r.flipYBool();
+            break;
+        }
+    }
+
+    RadarInfo& info = it->second;
+    info.angle = angle;
+    info.flipX = flipX;
+    info.flipY = flipY;
+    info.points = GenerateSimulatedScan(elapsedSec, angle, flipX, flipY);
     if (info.radarMatrix.empty() && !info.points.empty()) {
         info.radarRows = 2;
         info.radarCols = 2;
@@ -184,26 +226,43 @@ void Engine::startRadar(int index) {
             oldClient = old->second;
             m_clients.erase(old);
         }
-        infoFor(radar, true);
+        RadarInfo* info = infoFor(radar, true);
+        if (info) {
+            info->mode = radar.mode;
+            info->decoder.setProtocol(radar.mode);
+            info->decoder.reset();
+        }
     }
     if (oldClient) oldClient->stop();
 
+    const ProtocolSpec& spec = GetProtocolSpec(radar.mode);
+    std::wstring protoName = spec.shortName;
+
     auto client = std::make_shared<RadarClient>(
-        radar.ip, radar.portNumber(),
-        [this, key, radar](const std::vector<uint8_t>& frame) {
-            onFrame(key, radar.mode, radar.angle, radar.flipXBool(), radar.flipYBool(), frame);
+        radar.ip, radar.portNumber(), radar.mode,
+        [this, key](const uint8_t* data, size_t len, bool isDatagram) {
+            onRawData(key, data, len, isDatagram);
         },
-        [this, key, radar](bool online, bool connectFailed) {
+        [this, key, radar, protoName](bool online, bool connectFailed) {
             if (online) {
-                if (m_log) m_log(L"雷达已连接: " + ToWide(key));
+                if (m_log) {
+                    m_log(L"雷达已连接 [" + protoName + L"]: " + ToWide(key));
+                }
                 notifyStatus(true, L"已连接");
             } else if (connectFailed) {
-                if (m_log) m_log(L"连接失败: " + ToWide(key));
+                if (m_log) {
+                    m_log(L"连接失败 [" + protoName + L"]: " + ToWide(key));
+                }
                 notifyStatus(false, L"连接失败");
             } else {
-                if (m_log) m_log(L"连接断开: ID: " + std::to_wstring(radar.id) + L" IP: " + ToWide(radar.ip));
+                if (m_log) {
+                    m_log(L"连接断开: ID: " + std::to_wstring(radar.id) + L" IP: " + ToWide(radar.ip));
+                }
                 notifyStatus(false, L"连接断开");
             }
+        },
+        [this, key](double elapsedSec) {
+            onSimTick(key, elapsedSec);
         });
 
     {
@@ -250,7 +309,8 @@ void Engine::deleteRadar(int index) {
     if (m_log) m_log(L"已删除雷达 ID: " + std::to_wstring(deletedId));
 }
 
-bool Engine::hasDuplicateEndpoint(int excludeIndex, const std::string& ip, const std::string& port) const {
+bool Engine::hasDuplicateEndpoint(int excludeIndex, const std::string& ip,
+                                  const std::string& port) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (size_t i = 0; i < radars.size(); ++i) {
         if (static_cast<int>(i) == excludeIndex) continue;
@@ -272,7 +332,7 @@ void Engine::applyRadar(int index, const std::string& name, const std::string& i
         r.name = name;
         r.ip = ip;
         r.port = port;
-        r.mode = mode;
+        r.mode = std::max(RadarProtocol::MinId, std::min(RadarProtocol::MaxId, mode));
         r.angle = angle;
         r.flipX = flipX ? 1 : 0;
         r.flipY = flipY ? 1 : 0;
@@ -294,7 +354,11 @@ void Engine::applyRadar(int index, const std::string& name, const std::string& i
     }
     if (oldClient) oldClient->stop();
     startRadar(index);
-    if (m_log) m_log(L"应用到雷达: ID: " + std::to_wstring(radarId) + L" IP: " + ToWide(ip));
+    const ProtocolSpec& spec = GetProtocolSpec(mode);
+    if (m_log) {
+        m_log(L"应用到雷达: ID: " + std::to_wstring(radarId) +
+              L" · " + spec.shortName + L" · " + ToWide(ip) + L":" + ToWide(port));
+    }
 }
 
 void Engine::applyRect(int index, const Rect& rect) {
@@ -304,7 +368,7 @@ void Engine::applyRect(int index, const Rect& rect) {
     r.rect = rect;
     RadarInfo* info = infoFor(r, true);
     if (info) refreshDesktopMatrix(*info, rect);
-    if (m_log) m_log(L"已应用交互区域: " + std::to_wstring(rect.w) + L" x " + std::to_wstring(rect.h));
+    if (m_log) m_log(L"已应用交互区域: " + std::to_wstring(rect.w) + L" × " + std::to_wstring(rect.h));
 }
 
 void Engine::setRadarAngle(int index, int angle) {
@@ -351,7 +415,6 @@ bool Engine::isActivated() const {
 }
 
 void Engine::keepAlive() {
-    // 约 5 秒检测一次断线重连（按 ~60Hz 渲染周期计 300 帧）
     if (++m_tickCount % 300 != 0) return;
     std::vector<int> offlineIndices;
     {
@@ -382,7 +445,6 @@ void Engine::forwardPoints(const std::vector<Point>& points) {
         screenH = m_screenH;
     }
 
-    // 模式 3：仅调试显示，不输出任何触摸/鼠标/广播包
     if (mode == RunModeKind::DebugOnly) return;
 
     if (mode == RunModeKind::TouchForward) {
@@ -454,6 +516,7 @@ ViewSnapshot Engine::viewSnapshot(int index, float scale, int width, int height)
     if (index < 0 || index >= static_cast<int>(radars.size())) return snap;
 
     const RadarSetting& radar = radars[static_cast<size_t>(index)];
+    snap.protocolId = radar.mode;
     std::string key = RadarKey(radar);
     auto cit = m_clients.find(key);
     snap.online = (cit != m_clients.end() && cit->second->online());
@@ -476,20 +539,35 @@ ViewSnapshot Engine::viewSnapshot(int index, float scale, int width, int height)
     const double cx = static_cast<double>(width) * 0.5;
     const double cy = static_cast<double>(height) * 0.5;
     const double s = static_cast<double>(scale);
+    auto toScreen = [&](float rx, float ry) {
+        return PointF(static_cast<float>(cx + (rx - info->origin.x) * s),
+                      static_cast<float>(cy - (ry - info->origin.y) * s));
+    };
 
     snap.screenPoints.reserve(info->points.size());
     for (const Point& p : info->points) {
-        snap.screenPoints.emplace_back(
-            static_cast<float>(cx + (p.x - info->origin.x) * s),
-            static_cast<float>(cy - (p.y - info->origin.y) * s));
+        snap.screenPoints.push_back(toScreen(static_cast<float>(p.x), static_cast<float>(p.y)));
     }
 
     snap.calibScreenPoints.reserve(info->calibCollected.size());
     for (const PointF& cp : info->calibCollected) {
-        snap.calibScreenPoints.emplace_back(
-            static_cast<float>(cx + (cp.x - info->origin.x) * s),
-            static_cast<float>(cy - (cp.y - info->origin.y) * s));
+        snap.calibScreenPoints.push_back(toScreen(cp.x, cp.y));
     }
+
+    if (info->radarRows >= 2 && info->radarCols >= 2 &&
+        info->radarMatrix.size() >= static_cast<size_t>(info->radarRows) * static_cast<size_t>(info->radarCols)) {
+        const PointF& tl = At(info->radarMatrix, info->radarRows, info->radarCols, 0, 0);
+        const PointF& tr = At(info->radarMatrix, info->radarRows, info->radarCols, 0, info->radarCols - 1);
+        const PointF& br = At(info->radarMatrix, info->radarRows, info->radarCols, info->radarRows - 1, info->radarCols - 1);
+        const PointF& bl = At(info->radarMatrix, info->radarRows, info->radarCols, info->radarRows - 1, 0);
+        snap.activeQuadScreenPoints = {
+            toScreen(tl.x, tl.y),
+            toScreen(tr.x, tr.y),
+            toScreen(br.x, br.y),
+            toScreen(bl.x, bl.y),
+        };
+    }
+
     return snap;
 }
 
@@ -517,7 +595,6 @@ void Engine::collectCalibrationFromCanvas(int index, int canvasX, int canvasY,
     float ry = info->origin.y - (static_cast<float>(canvasY) - static_cast<float>(canvasH) * 0.5f) / safeScale;
     PointF picked(rx, ry);
 
-    // 若附近 30px 屏幕距离内有真实雷达点，自动吸附到最近雷达点
     if (!info->points.empty()) {
         double bestDist2 = (30.0 / safeScale) * (30.0 / safeScale);
         for (const Point& p : info->points) {
@@ -542,7 +619,6 @@ void Engine::collectCalibrationFromCanvas(int index, int canvasX, int canvasY,
         return;
     }
 
-    // 采集满 4 点（左上、右上、右下、左下）生成 2×2 标定网格
     std::array<PointF, 4> quad = {
         info->calibCollected[0],
         info->calibCollected[1],

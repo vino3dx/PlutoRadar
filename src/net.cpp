@@ -1,5 +1,6 @@
 #include "plutoradar/net.h"
 
+#include <chrono>
 #include <cstring>
 
 #ifndef SD_BOTH
@@ -102,8 +103,15 @@ static bool connectSocketWithTimeout(SOCKET sock, const sockaddr_in& addr, int t
 
 // ==================== RadarClient ====================
 
-RadarClient::RadarClient(std::string ip, int port, FrameHandler onFrame, OnlineHandler onOnline)
-    : m_ip(std::move(ip)), m_port(port), m_onFrame(std::move(onFrame)), m_onOnline(std::move(onOnline)) {}
+RadarClient::RadarClient(std::string ip, int port, int protocolId,
+                         DataHandler onData, OnlineHandler onOnline,
+                         SimTickHandler onSimTick)
+    : m_ip(std::move(ip)),
+      m_port(port),
+      m_protocolId(protocolId),
+      m_onData(std::move(onData)),
+      m_onOnline(std::move(onOnline)),
+      m_onSimTick(std::move(onSimTick)) {}
 
 RadarClient::~RadarClient() { stop(); }
 
@@ -117,7 +125,14 @@ void RadarClient::setOnline(bool v, bool connectFailed) {
 void RadarClient::startAsync(int connectTimeoutMs) {
     stop();
     m_running = true;
-    m_thread = std::thread(&RadarClient::run, this, connectTimeoutMs);
+    TransportKind tk = GetProtocolSpec(m_protocolId).transport;
+    if (tk == TransportKind::Simulator) {
+        m_thread = std::thread(&RadarClient::runSimulator, this);
+    } else if (tk == TransportKind::Udp) {
+        m_thread = std::thread(&RadarClient::runUdp, this);
+    } else {
+        m_thread = std::thread(&RadarClient::runTcp, this, connectTimeoutMs);
+    }
 }
 
 void RadarClient::stop() {
@@ -125,8 +140,12 @@ void RadarClient::stop() {
     {
         std::lock_guard<std::mutex> lock(m_sockMutex);
         if (m_sock != INVALID_SOCKET) {
-            if (m_online.load()) {
-                ::send(m_sock, kStopCommand, static_cast<int>(std::strlen(kStopCommand)), 0);
+            if (m_online.load() && GetProtocolSpec(m_protocolId).transport == TransportKind::Tcp) {
+                std::vector<uint8_t> stopCmd = BuildStopCommand(m_protocolId);
+                if (!stopCmd.empty()) {
+                    ::send(m_sock, reinterpret_cast<const char*>(stopCmd.data()),
+                           static_cast<int>(stopCmd.size()), 0);
+                }
             }
             ::shutdown(m_sock, SD_BOTH);
             ::closesocket(m_sock);
@@ -144,23 +163,7 @@ bool RadarClient::connectWithTimeout(SOCKET sock, const sockaddr_in& addr, int t
     return connectSocketWithTimeout(sock, addr, timeoutMs, &m_running);
 }
 
-bool RadarClient::readExact(void* dst, size_t len) {
-    size_t off = 0;
-    while (off < len && m_running.load()) {
-        SOCKET s = INVALID_SOCKET;
-        {
-            std::lock_guard<std::mutex> lock(m_sockMutex);
-            s = m_sock;
-        }
-        if (s == INVALID_SOCKET) return false;
-        int r = ::recv(s, static_cast<char*>(dst) + off, static_cast<int>(len - off), 0);
-        if (r <= 0) return false;
-        off += static_cast<size_t>(r);
-    }
-    return off == len;
-}
-
-void RadarClient::run(int connectTimeoutMs) {
+void RadarClient::runTcp(int connectTimeoutMs) {
     SOCKET sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (sock == INVALID_SOCKET) {
         m_running = false;
@@ -196,32 +199,47 @@ void RadarClient::run(int connectTimeoutMs) {
     }
 
     BOOL noDelay = TRUE;
-    ::setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
+    ::setsockopt(sock, IPPROTO_TCP, TCP_NODELAY,
+                 reinterpret_cast<const char*>(&noDelay), sizeof(noDelay));
     DWORD timeout = 3000;
-    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
 
-    int sent = ::send(sock, kStartCommand, static_cast<int>(std::strlen(kStartCommand)), 0);
-    if (sent == SOCKET_ERROR) {
-        std::lock_guard<std::mutex> lock(m_sockMutex);
-        if (m_sock != INVALID_SOCKET) {
-            ::closesocket(m_sock);
-            m_sock = INVALID_SOCKET;
+    std::vector<uint8_t> startCmd = BuildStartCommand(m_protocolId);
+    if (!startCmd.empty()) {
+        int sent = ::send(sock, reinterpret_cast<const char*>(startCmd.data()),
+                          static_cast<int>(startCmd.size()), 0);
+        if (sent == SOCKET_ERROR) {
+            std::lock_guard<std::mutex> lock(m_sockMutex);
+            if (m_sock != INVALID_SOCKET) {
+                ::closesocket(m_sock);
+                m_sock = INVALID_SOCKET;
+            }
+            m_running = false;
+            setOnline(false, true);
+            return;
         }
-        m_running = false;
-        setOnline(false, true);
-        return;
     }
 
     setOnline(true, false);
 
-    std::vector<uint8_t> frame(64 * 1024);
+    std::vector<uint8_t> buf(16 * 1024);
     while (m_running.load()) {
-        int32_t length = 0;
-        if (!readExact(&length, 4)) break;
-        if (length <= 0 || length > static_cast<int32_t>(frame.size())) break;
-        if (!readExact(frame.data(), static_cast<size_t>(length))) break;
-        if (m_onFrame) {
-            m_onFrame(std::vector<uint8_t>(frame.begin(), frame.begin() + length));
+        SOCKET s = INVALID_SOCKET;
+        {
+            std::lock_guard<std::mutex> lock(m_sockMutex);
+            s = m_sock;
+        }
+        if (s == INVALID_SOCKET) break;
+        int r = ::recv(s, reinterpret_cast<char*>(buf.data()), static_cast<int>(buf.size()), 0);
+        if (r > 0) {
+            if (m_onData) m_onData(buf.data(), static_cast<size_t>(r), false);
+        } else {
+            int err = ::WSAGetLastError();
+            if (r == SOCKET_ERROR && err == WSAETIMEDOUT && m_running.load()) {
+                continue;  // 允许低频设备短暂无包而不误断连
+            }
+            break;
         }
     }
 
@@ -239,6 +257,86 @@ void RadarClient::run(int connectTimeoutMs) {
     } else {
         m_online.store(false);
     }
+}
+
+void RadarClient::runUdp() {
+    SOCKET sock = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock == INVALID_SOCKET) {
+        m_running = false;
+        setOnline(false, true);
+        return;
+    }
+
+    BOOL reuse = TRUE;
+    ::setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse), sizeof(reuse));
+    BOOL broadcast = TRUE;
+    ::setsockopt(sock, SOL_SOCKET, SO_BROADCAST,
+                 reinterpret_cast<const char*>(&broadcast), sizeof(broadcast));
+    DWORD timeout = 500;
+    ::setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO,
+                 reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<u_short>(m_port));
+    addr.sin_addr.s_addr = INADDR_ANY;
+
+    if (::bind(sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR) {
+        ::closesocket(sock);
+        m_running = false;
+        setOnline(false, true);
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_sockMutex);
+        m_sock = sock;
+    }
+    setOnline(true, false);
+
+    std::vector<uint8_t> buf(65536);
+    while (m_running.load()) {
+        SOCKET s = INVALID_SOCKET;
+        {
+            std::lock_guard<std::mutex> lock(m_sockMutex);
+            s = m_sock;
+        }
+        if (s == INVALID_SOCKET) break;
+        sockaddr_in from{};
+        int fromLen = sizeof(from);
+        int r = ::recvfrom(s, reinterpret_cast<char*>(buf.data()), static_cast<int>(buf.size()), 0,
+                           reinterpret_cast<sockaddr*>(&from), &fromLen);
+        if (r > 0) {
+            if (m_onData) m_onData(buf.data(), static_cast<size_t>(r), true);
+        } else if (r == SOCKET_ERROR && ::WSAGetLastError() == WSAETIMEDOUT) {
+            continue;
+        } else {
+            break;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_sockMutex);
+        if (m_sock != INVALID_SOCKET) {
+            ::closesocket(m_sock);
+            m_sock = INVALID_SOCKET;
+        }
+    }
+    bool wasRunning = m_running.exchange(false);
+    if (wasRunning) setOnline(false, false);
+    else m_online.store(false);
+}
+
+void RadarClient::runSimulator() {
+    setOnline(true, false);
+    auto t0 = std::chrono::steady_clock::now();
+    while (m_running.load()) {
+        auto now = std::chrono::steady_clock::now();
+        double elapsed = std::chrono::duration<double>(now - t0).count();
+        if (m_onSimTick) m_onSimTick(elapsed);
+        std::this_thread::sleep_for(std::chrono::milliseconds(33));
+    }
+    m_online.store(false);
 }
 
 // ==================== OSC 1.0 ====================
@@ -326,9 +424,7 @@ TuioServer::~TuioServer() {
 }
 
 void TuioServer::initFrame() {
-    for (TuioCursor& c : m_cursors) {
-        c.alive = false;
-    }
+    for (TuioCursor& c : m_cursors) c.alive = false;
 }
 
 TuioCursor& TuioServer::addCursor(float x, float y) {
@@ -359,9 +455,7 @@ void TuioServer::removeCursor(size_t index) {
     }
 }
 
-void TuioServer::clear() {
-    m_cursors.clear();
-}
+void TuioServer::clear() { m_cursors.clear(); }
 
 std::vector<uint8_t> TuioServer::commitFrameBytes() {
     ++m_frameId;
@@ -378,12 +472,12 @@ std::vector<uint8_t> TuioServer::commitFrameBytes() {
         if (!c.alive) continue;
         OscMessage set("/tuio/2Dcur");
         set.addString("set")
-           .addInt(c.sessionId)
-           .addFloat(c.x)
-           .addFloat(c.y)
-           .addFloat(c.vx)
-           .addFloat(c.vy)
-           .addFloat(0.0f);
+            .addInt(c.sessionId)
+            .addFloat(c.x)
+            .addFloat(c.y)
+            .addFloat(c.vx)
+            .addFloat(c.vy)
+            .addFloat(0.0f);
         bundle.add(set);
     }
 

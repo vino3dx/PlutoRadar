@@ -5,6 +5,7 @@
 #include "plutoradar/input.h"
 #include "plutoradar/matrix.h"
 #include "plutoradar/net.h"
+#include "plutoradar/protocol.h"
 
 #include <functional>
 #include <map>
@@ -25,6 +26,7 @@ struct RadarInfo {
     int desktopCols = 5;
     std::vector<Point> exclude;
     std::vector<PointF> calibCollected;
+    ProtocolDecoder decoder{RadarProtocol::Sdkeli};
     int mode = RadarProtocol::Sdkeli;
     int angle = 0;
     bool flipX = false;
@@ -36,7 +38,9 @@ struct RadarInfo {
 struct ViewSnapshot {
     std::vector<PointF> screenPoints;
     std::vector<PointF> calibScreenPoints;
+    std::vector<PointF> activeQuadScreenPoints;  // 已标定区域四顶点在画布上的投影
     size_t rawPointCount = 0;
+    int protocolId = RadarProtocol::Sdkeli;
     bool online = false;
 };
 
@@ -95,8 +99,8 @@ public:
 private:
     RadarInfo* infoFor(const RadarSetting& radar, bool create);
     RadarInfo* infoForIndex(int index);
-    void onFrame(const std::string& radarKey, int mode, int angle, bool flipX, bool flipY,
-                 const std::vector<uint8_t>& frame);
+    void onRawData(const std::string& radarKey, const uint8_t* data, size_t len, bool isDatagram);
+    void onSimTick(const std::string& radarKey, double elapsedSec);
     void forwardPoints(const std::vector<Point>& points);
     void refreshDesktopMatrix(RadarInfo& info, const Rect& rect);
     void keepAlive();

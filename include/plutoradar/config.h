@@ -1,6 +1,7 @@
 #pragma once
 
 #include "plutoradar/common.h"
+#include "plutoradar/protocol.h"
 
 #include <string>
 #include <vector>
@@ -30,11 +31,6 @@ constexpr int TouchForward = 2;
 constexpr int DebugOnly = 3;
 }  // namespace RunModeKind
 
-namespace RadarProtocol {
-constexpr int Litra = 1;
-constexpr int Sdkeli = 2;
-}  // namespace RadarProtocol
-
 struct Config {
     int mode = RunModeKind::TouchForward;
     int minPoint = 3;
@@ -52,7 +48,7 @@ struct RadarSetting {
     int flipY = 0;
     Rect rect;
 
-    int portNumber() const { return ToInt(port, 2112); }
+    int portNumber() const { return ToInt(port, GetProtocolSpec(mode).defaultPort); }
     bool flipXBool() const { return flipX != 0; }
     bool flipYBool() const { return flipY != 0; }
 };

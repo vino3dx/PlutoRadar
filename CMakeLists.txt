@@ -13,6 +13,7 @@ add_library(plutoradar_core STATIC
     src/config.cpp
     src/matrix.cpp
     src/geometry.cpp
+    src/protocol.cpp
     src/input.cpp
     src/net.cpp
     src/engine.cpp
@@ -46,6 +47,8 @@ add_executable(RadarStudio WIN32
 target_link_libraries(RadarStudio PRIVATE
     plutoradar_core
     gdi32
+    gdiplus
+    dwmapi
     comctl32
     shell32
 )
